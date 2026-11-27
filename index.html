@@ -103,6 +103,7 @@ label.f > span{display:block;font-size:14px;color:var(--muted);margin-bottom:4px
 .check input{width:22px;height:22px;accent-color:var(--pitch)}
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;min-height:44px;padding:8px 14px;font-weight:600}
 .btn.primary{background:var(--pitch);color:var(--pitch-ink);border-color:var(--pitch)}
+.btn.wa{background:#1F8F4E;border-color:#1F8F4E;color:#fff}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 16px}
 details{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:16px}
 summary{font-weight:600;cursor:pointer;min-height:28px}
@@ -172,6 +173,7 @@ summary{font-weight:600;cursor:pointer;min-height:28px}
   <section class="panel" id="p-log" hidden>
     <h2>Scorers</h2>
     <div id="scorers"></div>
+    <div class="btnrow"><button class="btn wa" data-act="whatsapp">Send to WhatsApp</button></div>
     <h3>Every score</h3>
     <div id="events"></div>
   </section>
@@ -203,6 +205,7 @@ summary{font-weight:600;cursor:pointer;min-height:28px}
     <label class="f"><span>Club crest, shown on the scoreboard</span><input type="file" id="setCrest" accept="image/*"></label>
     <div class="btnrow"><button class="btn" data-act="removeCrest">Remove crest</button></div>
     <div class="btnrow">
+      <button class="btn wa" data-act="whatsapp">Send to WhatsApp</button>
       <button class="btn primary" data-act="share">Share result</button>
       <button class="btn" data-act="newMatch">New match</button>
     </div>
@@ -299,6 +302,7 @@ function clockAction(a){
   else if(a==='start2'){c.period='h2';c.acc=0;startClock();}
   else if(a==='ft'){stopClock();c.period='ft';}
   save();renderClockText();renderClockBtns();wake();
+  if(a==='ht'||a==='ft')toast(a==='ht'?'Half time':'Full time',null,{label:'Send to WhatsApp',fn:sendWhatsApp,ms:12000});
 }
 
 /* Keep the screen on while the clock runs */
@@ -408,11 +412,12 @@ function closeSheet(){pending=null;$('#sheet').hidden=true;$('#sheetBg').hidden=
 
 /* Toast */
 let tt;
-function toast(msg,undoId){
+function toast(msg,undoId,action){
   const t=$('#toast');t.innerHTML='';
   const s=document.createElement('span');s.textContent=msg;t.append(s);
   if(undoId){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{removeEvent(undoId);t.classList.remove('show');};t.append(b);}
-  t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),4500);
+  if(action){const b=document.createElement('button');b.textContent=action.label;b.onclick=()=>{t.classList.remove('show');action.fn();};t.append(b);}
+  t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),action&&action.ms?action.ms:4500);
 }
 
 /* Tap twice to confirm */
@@ -430,6 +435,18 @@ function summaryText(){
   const sc=scorers();
   if(sc.length)lines.push('',S.home+' scorers: '+sc.map(r=>r.name+' '+scoreLine(r)).join(', '));
   return lines.join('\n');
+}
+function whatsText(){
+  const h=tally('home'),a=tally('away'),p=S.clock.period;
+  const state=p==='ft'?'Full time':p==='ht'?'Half time':p==='pre'?'Not started':periodShort(p)+', '+minuteLabel();
+  const lines=['*'+state+'*',S.home+' '+gp(h)+' ('+h.t+')',S.away+' '+gp(a)+' ('+a.t+')'];
+  const sc=scorers();
+  if(sc.length)lines.push('','*'+S.home+' scorers*',...sc.map(r=>r.name+' '+scoreLine(r)));
+  return lines.join('\n');
+}
+function sendWhatsApp(){
+  location.href='whatsapp://send?text='+encodeURIComponent(whatsText());
+  setTimeout(()=>{if(document.visibilityState==='visible')toast('WhatsApp didn’t open. Try Share result on the Match tab instead.');},2500);
 }
 async function share(){
   const text=summaryText();
@@ -463,6 +480,7 @@ document.addEventListener('click',ev=>{
     S.players.sort((a,b)=>a.n-b.n);save();renderSquad();$('#pasteBox').value='';toast(names.length+' names added');
   }
   else if(act==='removeCrest'){S.crest=null;save();renderBoard();toast('Crest removed');}
+  else if(act==='whatsapp')sendWhatsApp();
   else if(act==='share')share();
   else if(act==='newMatch')armed(el,()=>{const keep={home:S.home,players:S.players,halfMins:S.halfMins,twoPoint:S.twoPoint,crest:S.crest};S=Object.assign(fresh(),keep);save();renderAll();renderMatch();wake();toast('New match ready');});
 });
