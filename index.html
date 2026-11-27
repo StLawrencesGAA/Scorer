@@ -95,7 +95,7 @@ table.scorers{width:100%;border-collapse:collapse;background:var(--surface);bord
 
 .prow{display:grid;grid-template-columns:3ch 1fr;gap:10px;align-items:center;margin-bottom:8px}
 .prow .n{font-family:var(--font-display);font-weight:700;font-size:22px;text-align:right;color:var(--pitch)}
-input[type=text],input:not([type]),select,textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+input[type=text],input[type=email],input[type=password],input:not([type]),select,textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
 textarea{min-height:140px;resize:vertical}
 label.f{display:block;margin-bottom:14px}
 label.f > span{display:block;font-size:14px;color:var(--muted);margin-bottom:4px}
@@ -103,6 +103,10 @@ label.f > span{display:block;font-size:14px;color:var(--muted);margin-bottom:4px
 .check input{width:22px;height:22px;accent-color:var(--pitch)}
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;min-height:44px;padding:8px 14px;font-weight:600}
 .btn.primary{background:var(--pitch);color:var(--pitch-ink);border-color:var(--pitch)}
+.livepill{display:inline-block;margin-left:8px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:#1F8F4E;color:#fff;vertical-align:1px}
+.livepill.wait{background:#8A6D1A}
+.livepill.err{background:var(--danger)}
+.livepill[hidden]{display:none}
 .btn.wa{background:#1F8F4E;border-color:#1F8F4E;color:#fff}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 16px}
 details{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:16px}
@@ -149,7 +153,7 @@ summary{font-weight:600;cursor:pointer;min-height:28px}
     <div class="clock">
       <div>
         <div><span class="time" id="time">00:00</span> <span class="added" id="added"></span></div>
-        <div class="period" id="period"></div>
+        <div class="period"><span id="period"></span><span class="livepill" id="livePill" hidden></span></div>
       </div>
       <div class="cbtns" id="cbtns"></div>
     </div>
@@ -211,6 +215,24 @@ summary{font-weight:600;cursor:pointer;min-height:28px}
     </div>
     <textarea id="shareOut" readonly hidden></textarea>
     <p class="hint">New match clears the scores and timer but keeps your squad. This version works with no signal at all.</p>
+    <h3>Live score link</h3>
+    <p class="hint" id="liveStatus"></p>
+    <div id="liveSetup">
+      <label class="f"><span>Database URL</span><input type="text" id="lvDb" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://….firebasedatabase.app"></label>
+      <label class="f"><span>Web API key</span><input type="text" id="lvKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="f"><span>Email</span><input type="email" id="lvEmail" autocomplete="username" autocapitalize="off"></label>
+      <label class="f"><span>Password</span><input type="password" id="lvPw" autocomplete="current-password"></label>
+      <div class="btnrow"><button class="btn primary" data-act="liveConnect">Connect</button></div>
+    </div>
+    <div id="liveOn" hidden>
+      <label class="check"><input type="checkbox" id="lvOn"> <span>Send live updates</span></label>
+      <label class="check"><input type="checkbox" id="lvNames"> <span>Show scorer names on the live page</span></label>
+      <div class="btnrow">
+        <button class="btn wa" data-act="liveWa">Send live link to WhatsApp</button>
+        <button class="btn" data-act="liveCopy">Copy live link</button>
+        <button class="btn" data-act="liveOff">Disconnect</button>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -248,10 +270,11 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function defaultPlayers(){const a=[];for(let i=1;i<=24;i++)a.push({n:i,name:''});return a;}
-function fresh(){return{home:'St Lawrence’s',away:'Opposition',halfMins:30,twoPoint:true,crest:CREST,players:defaultPlayers(),events:[],clock:{period:'pre',running:false,startedAt:0,acc:0}};}
+function fresh(){return{home:'St Lawrence’s',away:'Opposition',halfMins:30,twoPoint:true,crest:CREST,live:{on:false,db:'',apiKey:'',email:'',refresh:'',idToken:'',exp:0,names:false},players:defaultPlayers(),events:[],clock:{period:'pre',running:false,startedAt:0,acc:0}};}
 let S=fresh();
 try{const raw=localStorage.getItem(KEY);if(raw)S=Object.assign(fresh(),JSON.parse(raw));}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+function save(){store();queueLive();}
 
 /* Clock */
 function clockMs(){const c=S.clock;return c.acc+(c.running?Date.now()-c.startedAt:0);}
@@ -392,6 +415,7 @@ function renderMatch(){
   $('#setHome').value=S.home;$('#setAway').value=S.away;$('#setTwo').checked=S.twoPoint;
   const sel=$('#setHalf');
   sel.innerHTML=[10,15,20,25,30,35].map(m=>`<option value="${m}"${m===S.halfMins?' selected':''}>${m} minutes</option>`).join('');
+  renderLive();
 }
 function renderAll(){renderBoard();renderScorePanel();renderLog();renderClockText();renderClockBtns();}
 
@@ -455,6 +479,85 @@ async function share(){
   const o=$('#shareOut');o.hidden=false;o.value=text;o.focus();o.select();
 }
 
+/* Live scores (Firebase Realtime Database) */
+let liveTimer=null,liveState='off';
+function dbBase(){return (S.live.db||'').trim().replace(/\/+$/,'');}
+function dbHost(){try{return new URL(dbBase()).host;}catch(e){return '';}}
+function liveLink(){return new URL('live.html',location.href).href.split('?')[0]+'?d='+encodeURIComponent(dbHost());}
+function liveStatusText(){
+  if(!S.live.refresh)return 'Not set up yet. Fill in the four details from Firebase and tap Connect.';
+  if(!S.live.on)return 'Connected, but live updates are switched off.';
+  return {ok:'Live updates are going out.',wait:'Waiting for signal. The score will be sent as soon as the phone reconnects.',denied:'Firebase refused the update. Check the database rules use the same email you connected with.',auth:'Sign-in has expired. Tap Disconnect, then connect again.'}[liveState]||'Live updates are on.';
+}
+function setLive(st){
+  liveState=st;
+  const p=$('#livePill'),m={ok:['LIVE',''],wait:['LIVE: no signal','wait'],denied:['LIVE: not allowed','err'],auth:['LIVE: sign in again','err']}[st];
+  if(m&&S.live.on){p.hidden=false;p.textContent=m[0];p.className='livepill '+m[1];}else p.hidden=true;
+  const ls=$('#liveStatus');if(ls)ls.textContent=liveStatusText();
+}
+async function getToken(){
+  const L=S.live;
+  if(L.idToken&&Date.now()<L.exp-60000)return L.idToken;
+  const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(L.apiKey),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(L.refresh)});
+  if(!r.ok){const er=new Error('token');er.status=r.status;throw er;}
+  const j=await r.json();
+  L.idToken=j.id_token;L.refresh=j.refresh_token;L.exp=Date.now()+Number(j.expires_in||3600)*1000;store();
+  return L.idToken;
+}
+function livePayload(){
+  const h=tally('home'),a=tally('away'),names=!!S.live.names;
+  const p={home:S.home,away:S.away,hg:h.g,hp:h.p,ag:a.g,ap:a.p,period:S.clock.period,running:S.clock.running,startedAt:S.clock.startedAt||0,acc:S.clock.acc||0,halfMins:S.halfMins,updated:Date.now(),
+    events:S.events.slice(-15).map(e=>{const o={team:e.team,kind:e.kind,min:e.min,period:e.period};if(names&&e.team==='home')o.who=scorerName(e);return o;})};
+  if(names)p.scorers=scorers().map(r=>({name:r.name,line:scoreLine(r)}));
+  return p;
+}
+function queueLive(){
+  if(!S.live.on||!S.live.refresh){setLive('off');return;}
+  clearTimeout(liveTimer);liveTimer=setTimeout(pushLive,400);
+}
+async function pushLive(){
+  clearTimeout(liveTimer);
+  if(!S.live.on||!S.live.refresh)return;
+  try{
+    const tok=await getToken();
+    const r=await fetch(dbBase()+'/live/current.json?auth='+encodeURIComponent(tok),{method:'PUT',body:JSON.stringify(livePayload())});
+    if(r.status===401||r.status===403){setLive('denied');liveTimer=setTimeout(pushLive,60000);return;}
+    if(!r.ok)throw new Error(String(r.status));
+    setLive('ok');
+  }catch(e){
+    if(e.status===400||e.status===401||e.status===403){setLive('auth');return;}
+    setLive('wait');liveTimer=setTimeout(pushLive,15000);
+  }
+}
+window.addEventListener('online',()=>queueLive());
+function renderLive(){
+  const L=S.live,con=!!L.refresh;
+  $('#liveSetup').hidden=con;$('#liveOn').hidden=!con;
+  $('#lvDb').value=L.db||'';$('#lvKey').value=L.apiKey||'';$('#lvEmail').value=L.email||'';
+  $('#lvOn').checked=!!L.on;$('#lvNames').checked=!!L.names;
+  $('#liveStatus').textContent=liveStatusText();
+}
+async function liveConnect(){
+  const db=$('#lvDb').value.trim().replace(/\/+$/,''),key=$('#lvKey').value.trim(),email=$('#lvEmail').value.trim(),pw=$('#lvPw').value;
+  if(!/^https:\/\/[a-z0-9.-]+\.(firebasedatabase\.app|firebaseio\.com)$/i.test(db)){toast('That database URL doesn’t look right. It should start https:// and end firebasedatabase.app');return;}
+  if(!key||!email||!pw){toast('Fill in all four boxes first.');return;}
+  toast('Connecting…');
+  try{
+    const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pw,returnSecureToken:true})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){const m=(j.error&&j.error.message)||String(r.status);toast('Couldn’t sign in: '+m.replace(/_/g,' ').toLowerCase());return;}
+    Object.assign(S.live,{db,apiKey:key,email,refresh:j.refreshToken,idToken:j.idToken,exp:Date.now()+Number(j.expiresIn||3600)*1000,on:true});
+    $('#lvPw').value='';store();renderLive();
+    await pushLive();
+    toast(liveState==='ok'?'Connected. Live updates are on.':'Signed in, but the first update hasn’t gone through yet.');
+  }catch(e){toast('Couldn’t reach Firebase. Check you have signal and try again.');}
+}
+async function liveCopy(){
+  const link=liveLink();
+  try{await navigator.clipboard.writeText(link);toast('Live link copied');return;}catch(e){}
+  const o=$('#shareOut');o.hidden=false;o.value=link;o.focus();o.select();
+}
+
 /* Events */
 document.addEventListener('click',ev=>{
   const el=ev.target.closest('[data-act],[data-tab]');if(!el)return;
@@ -480,9 +583,13 @@ document.addEventListener('click',ev=>{
     S.players.sort((a,b)=>a.n-b.n);save();renderSquad();$('#pasteBox').value='';toast(names.length+' names added');
   }
   else if(act==='removeCrest'){S.crest=null;save();renderBoard();toast('Crest removed');}
+  else if(act==='liveConnect')liveConnect();
+  else if(act==='liveWa')location.href='whatsapp://send?text='+encodeURIComponent('Follow '+S.home+' live: '+liveLink());
+  else if(act==='liveCopy')liveCopy();
+  else if(act==='liveOff'){Object.assign(S.live,{on:false,refresh:'',idToken:'',exp:0});clearTimeout(liveTimer);store();setLive('off');renderLive();toast('Live updates disconnected');}
   else if(act==='whatsapp')sendWhatsApp();
   else if(act==='share')share();
-  else if(act==='newMatch')armed(el,()=>{const keep={home:S.home,players:S.players,halfMins:S.halfMins,twoPoint:S.twoPoint,crest:S.crest};S=Object.assign(fresh(),keep);save();renderAll();renderMatch();wake();toast('New match ready');});
+  else if(act==='newMatch')armed(el,()=>{const keep={home:S.home,players:S.players,halfMins:S.halfMins,twoPoint:S.twoPoint,crest:S.crest,live:S.live};S=Object.assign(fresh(),keep);save();renderAll();renderMatch();wake();toast('New match ready');});
 });
 document.addEventListener('input',ev=>{
   const t=ev.target;
@@ -492,6 +599,8 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
+  if(t.id==='lvOn'){S.live.on=t.checked;store();if(t.checked)pushLive();else{clearTimeout(liveTimer);setLive('off');}renderLive();}
+  if(t.id==='lvNames'){S.live.names=t.checked;save();}
   if(t.id==='setHalf'){S.halfMins=Number(t.value);save();renderClockText();}
   if(t.id==='setTwo'){S.twoPoint=t.checked;save();renderScorePanel();}
   if(t.id==='setCrest'&&t.files&&t.files[0]){
@@ -508,6 +617,7 @@ document.addEventListener('change',ev=>{
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&pending)closeSheet();});
 
 renderAll();
+queueLive();
 setInterval(renderClockText,250);
 wake();
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
